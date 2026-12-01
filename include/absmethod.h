@@ -33,6 +33,8 @@ public:
     std::chrono::time_point<std::chrono::high_resolution_clock> startMemcpy, endMemcpy;
     std::chrono::duration<double> RestoreMemcpyTime;
     std::chrono::duration<double> BestBaseCopyTime;
+    // Wall time spent obtaining candidate base plaintext during tree search.
+    std::chrono::duration<double> CandidateBaseReconstructionTime{};
     std::chrono::time_point<std::chrono::high_resolution_clock> startMiDelta, endMiDelta;
     std::chrono::duration<double> MiDeltaTime;
 

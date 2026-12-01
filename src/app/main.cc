@@ -512,13 +512,10 @@ int main(int argc, char **argv)
         cout << "Batch " << batchNumber << " completed after " << batchSeconds << " s" << endl;
         cout << "Versions included: " << completedVersions << endl;
         cout << "RestoreChunkTime: " << batchMethod->RestoreChunkTime.count() << "s" << endl;
-        if (CmdLine.offlineMethod == Design3_)
+        if (CmdLine.offlineMethod == Design3_ || CmdLine.offlineMethod == Design3_G_ ||
+            CmdLine.offlineMethod == Design3_GT_ || CmdLine.offlineMethod == Design3_Basic_)
         {
-            const auto baseReconstructionTime = batchMethod->IOTime +
-                                                batchMethod->DecodeTime +
-                                                batchMethod->RestoreMemcpyTime +
-                                                batchMethod->BestBaseCopyTime;
-            cout << "Base Reconstruction Time: " << baseReconstructionTime.count() << "s" << endl;
+            cout << "Base Reconstruction Time: " << batchMethod->CandidateBaseReconstructionTime.count() << "s" << endl;
             cout << "Encode Trial Time: " << batchMethod->EncodeTime.count() << "s" << endl;
         }
         cout << "Reordered chunks: " << batchMethod->ReorderedChunkNum

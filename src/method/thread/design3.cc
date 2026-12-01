@@ -568,6 +568,7 @@ Chunk_t Design3::CutGreedy(uint64_t BasechunkId, const Chunk_t Targetchunk)
     Chunk_t resultchunk;
     size_t basechunk_size = 0;
 
+    auto reconstructionStart = std::chrono::steady_clock::now();
     cacheAccessCount++;
     size_t cachedSize = 0;
     Chunk_t basechunk = offline_dataWrite_->Get_Chunk_MetaInfo(BasechunkId);
@@ -595,12 +596,14 @@ Chunk_t Design3::CutGreedy(uint64_t BasechunkId, const Chunk_t Targetchunk)
         }
     }
 
+    CandidateBaseReconstructionTime += std::chrono::steady_clock::now() - reconstructionStart;
     if (basechunk.FirstChildID < 0) // if only one layer
     {
         trialBudget_[Targetchunk.chunkID] = 1;
         return basechunk;
     }
 
+    reconstructionStart = std::chrono::steady_clock::now();
     memcpy(CombinedBuffer, basechunk.chunkPtr, basechunk.chunkSize);
     // greed init
     memcpy(MinBaseBuffer, basechunk.chunkPtr, basechunk.chunkSize);
@@ -609,6 +612,7 @@ Chunk_t Design3::CutGreedy(uint64_t BasechunkId, const Chunk_t Targetchunk)
     resultchunk.loadFromDisk = false;
     resultchunk.chunkID = basechunk.chunkID;
     resultchunk.FirstChildID = basechunk.FirstChildID;
+    CandidateBaseReconstructionTime += std::chrono::steady_clock::now() - reconstructionStart;
 
     uint64_t compressionTrials = 1;
     xd3_encode_buffer(Targetchunk.chunkPtr, Targetchunk.chunkSize, basechunk.chunkPtr, basechunk.chunkSize, &resultchunk.saveSize, deltaMaxChunkBuffer); //*** resultchunk.saveSize save tmpMinDeltaSize only here
@@ -623,6 +627,7 @@ Chunk_t Design3::CutGreedy(uint64_t BasechunkId, const Chunk_t Targetchunk)
         uint64_t tmpFatherID = resultchunk.chunkID;
         uint64_t tmpChildID = resultchunk.chunkID;
 
+        reconstructionStart = std::chrono::steady_clock::now();
         uint64_t childId = resultchunk.FirstChildID;
         Chunk_t TmpChildChunk = offline_dataWrite_->Get_Chunk_MetaInfo(childId);
         uint8_t *basechunk_ptr = nullptr;
@@ -650,6 +655,7 @@ Chunk_t Design3::CutGreedy(uint64_t BasechunkId, const Chunk_t Targetchunk)
             }
         }
 
+        CandidateBaseReconstructionTime += std::chrono::steady_clock::now() - reconstructionStart;
         // uint8_t *basechunk_ptr = xd3_decode(TmpChildChunk.chunkPtr, TmpChildChunk.saveSize, CombinedBuffer, basechunk.chunkSize, &basechunk_size);
         ++compressionTrials;
         xd3_encode_buffer(Targetchunk.chunkPtr, Targetchunk.chunkSize, basechunk_ptr, basechunk_size, &tmpsaveSize, deltaMaxChunkBuffer);
@@ -659,7 +665,9 @@ Chunk_t Design3::CutGreedy(uint64_t BasechunkId, const Chunk_t Targetchunk)
             resultchunk.chunkID = TmpChildChunk.chunkID;
             resultchunk.chunkSize = TmpChildChunk.chunkSize;
             resultchunk.FirstChildID = TmpChildChunk.FirstChildID;
+            reconstructionStart = std::chrono::steady_clock::now();
             memcpy(MinBaseBuffer, basechunk_ptr, TmpChildChunk.chunkSize);
+            CandidateBaseReconstructionTime += std::chrono::steady_clock::now() - reconstructionStart;
         }
         if (TmpChildChunk.loadFromDisk)
             free(TmpChildChunk.chunkPtr); // free child chunk memory
@@ -669,6 +677,7 @@ Chunk_t Design3::CutGreedy(uint64_t BasechunkId, const Chunk_t Targetchunk)
         Chunk_t TmpBroChunk = TmpChildChunk;
         while (TmpBroChunk.FirstBroID >= 0)
         {
+            reconstructionStart = std::chrono::steady_clock::now();
             uint64_t broId = TmpBroChunk.FirstBroID;
             uint8_t *bro_basechunk_ptr = nullptr;
             bool NeedFreeBro = false;
@@ -696,6 +705,7 @@ Chunk_t Design3::CutGreedy(uint64_t BasechunkId, const Chunk_t Targetchunk)
             }
 
             ++compressionTrials;
+            CandidateBaseReconstructionTime += std::chrono::steady_clock::now() - reconstructionStart;
             xd3_encode_buffer(Targetchunk.chunkPtr, Targetchunk.chunkSize, bro_basechunk_ptr, basechunk_size, &tmpsaveSize, deltaMaxChunkBuffer); //*** resultchunk.saveSize save tmpMinDeltaSize only here
             if (tmpsaveSize < resultchunk.saveSize)
             {
@@ -703,7 +713,9 @@ Chunk_t Design3::CutGreedy(uint64_t BasechunkId, const Chunk_t Targetchunk)
                 resultchunk.chunkID = TmpBroChunk.chunkID;
                 resultchunk.chunkSize = TmpBroChunk.chunkSize;
                 resultchunk.FirstChildID = TmpBroChunk.FirstChildID;
-                memcpy(MinBaseBuffer, bro_basechunk_ptr, TmpBroChunk.chunkSize);
+                reconstructionStart = std::chrono::steady_clock::now();
+            memcpy(MinBaseBuffer, bro_basechunk_ptr, TmpBroChunk.chunkSize);
+            CandidateBaseReconstructionTime += std::chrono::steady_clock::now() - reconstructionStart;
             }
             if (TmpBroChunk.loadFromDisk)
                 free(TmpBroChunk.chunkPtr); // free bro chunk memory
@@ -718,7 +730,9 @@ Chunk_t Design3::CutGreedy(uint64_t BasechunkId, const Chunk_t Targetchunk)
         else
         {
             basechunk.chunkSize = resultchunk.chunkSize;
+            reconstructionStart = std::chrono::steady_clock::now();
             memcpy(CombinedBuffer, resultchunk.chunkPtr, resultchunk.chunkSize); // CombineBuffer is FatherNode
+            CandidateBaseReconstructionTime += std::chrono::steady_clock::now() - reconstructionStart;
         }
     }
     SetTime(endMiDelta);
