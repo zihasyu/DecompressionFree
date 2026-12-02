@@ -974,6 +974,97 @@ bool dataWrite::Recipe_Insert(uint64_t chunkID)
     return true;
 }
 
+bool dataWrite::PrintChunkLiveness(const dataWrite &activeStorage,
+                                  const vector<string> &backupNames, size_t backupCount,
+                                  const vector<size_t> &keepCounts, std::ostream &out) const
+{
+    const auto &chunks = activeStorage.chunklist;
+    if (chunks.size() != chunklist.size())
+    {
+        std::cerr << "GC liveness: active storage and online chunk counts differ\n";
+        return false;
+    }
+
+    enum State : uint8_t { Dead, DependencyOnly, DirectlyLive, Visiting };
+    vector<State> states(chunks.size(), Dead);
+    vector<uint64_t> path;
+
+    auto addRecipe = [&](const auto &recipes, const string &backupName)
+    {
+        const auto recipe = recipes.find(backupName);
+        if (recipe == recipes.end())
+            return true;
+
+        for (uint64_t root : recipe->second)
+        {
+            uint64_t id = root;
+            while (true)
+            {
+                if (id >= chunks.size() || chunks[id].chunkID != id)
+                {
+                    std::cerr << "GC liveness: missing chunk " << id << " in " << backupName << '\n';
+                    return false;
+                }
+                if (states[id] == Visiting)
+                {
+                    std::cerr << "GC liveness: dependency cycle at chunk " << id << '\n';
+                    return false;
+                }
+                if (states[id] != Dead)
+                    break;
+
+                states[id] = Visiting;
+                path.push_back(id);
+                const auto &chunk = chunks[id];
+                if (chunk.deltaFlag == NO_DELTA || chunk.deltaFlag == NO_LZ4)
+                    break;
+                if (chunk.basechunkID < 0)
+                {
+                    std::cerr << "GC liveness: missing base for delta chunk " << id << '\n';
+                    return false;
+                }
+                id = static_cast<uint64_t>(chunk.basechunkID);
+            }
+
+            for (uint64_t visited : path)
+                states[visited] = DependencyOnly;
+            path.clear();
+            states[root] = DirectlyLive;
+        }
+        return true;
+    };
+
+    out << "GC liveness for the final " << (&activeStorage == this ? "online" : "offline")
+        << " representation (stored payload bytes)\n"
+        << "retained_backups\texpired_backups\tstate\tchunks\tstored_bytes\n";
+    size_t retained = 0;
+    for (size_t keep : keepCounts)
+    {
+        while (retained < keep)
+        {
+            const auto &backup = backupNames[backupCount - ++retained];
+            if (!addRecipe(RecipeMap, backup) || !addRecipe(RecipeMap_header, backup))
+                return false;
+        }
+
+        uint64_t counts[3] = {};
+        uint64_t bytes[3] = {};
+        for (size_t id = 0; id < chunks.size(); ++id)
+        {
+            const auto &chunk = chunks[id];
+            const auto state = states[id];
+            ++counts[state];
+            bytes[state] += chunk.deltaFlag == NO_LZ4 ? chunk.chunkSize : chunk.saveSize;
+        }
+
+        const char *names[] = {"Dead", "Dependency-Only", "Directly Live"};
+        for (State state : {DirectlyLive, DependencyOnly, Dead})
+            out << retained << '\t' << (backupCount - retained) << '\t'
+                << names[state] << '\t' << counts[state] << '\t' << bytes[state] << '\n';
+    }
+    return true;
+}
+
 bool dataWrite::Recipe_Header_Insert(uint64_t chunkID)
 {
     RecipeMap_header[filename].push_back(chunkID);

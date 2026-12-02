@@ -5,6 +5,7 @@
 #include <chrono>
 #include <filesystem>
 #include <algorithm>
+#include <charconv>
 #include <iomanip>
 #include <unordered_set>
 
@@ -29,8 +30,9 @@ int main(int argc, char **argv)
     string myName = "DFree";
 
     vector<string> readfileList;
+    vector<size_t> gcKeepCounts;
 
-    const char optString[] = "i:m:c:n:r:a:b:t:H:o:R:T:B:P:";
+    const char optString[] = "i:m:c:n:r:a:b:t:H:o:R:T:B:P:K:";
     // if (argc != sizeof(optString) && argc != sizeof(optString) - 2 && argc != sizeof(optString) - 4 && argc != sizeof(optString) - 6 && argc != sizeof(optString) - 8 && argc != sizeof(optString) - 10 && argc != sizeof(optString) - 12 && argc != sizeof(optString) - 14 && argc != sizeof(optString) - 16)
     // {
     //     cout << "argc is " << argc << endl;
@@ -86,6 +88,19 @@ int main(int argc, char **argv)
         case 'P':
             CmdLine.reorderInterval = atoi(optarg);
             break;
+        case 'K':
+        {
+            size_t keep = 0;
+            const char *end = optarg + strlen(optarg);
+            const auto parsed = std::from_chars(optarg, end, keep);
+            if (parsed.ec != std::errc{} || parsed.ptr != end)
+            {
+                cerr << "-K requires a nonnegative backup count" << endl;
+                return 1;
+            }
+            gcKeepCounts.push_back(keep);
+            break;
+        }
         default:
             break;
         }
@@ -100,6 +115,7 @@ int main(int argc, char **argv)
         cout << "  -n: Number of versions/backups to process" << endl;
         cout << "  -B: Versions per online/offline batch (default: 10)" << endl;
         cout << "  -P: Offline batches between full group reorders (default: 1)" << endl;
+        cout << "  -K: Report GC liveness retaining the latest K backups (repeatable)" << endl;
         return 1;
     }
     if (CmdLine.batchSize <= 0)
@@ -110,6 +126,13 @@ int main(int argc, char **argv)
     if (CmdLine.reorderInterval <= 0)
     {
         cout << "Reorder interval must be positive" << endl;
+        return 1;
+    }
+    std::sort(gcKeepCounts.begin(), gcKeepCounts.end());
+    gcKeepCounts.erase(std::unique(gcKeepCounts.begin(), gcKeepCounts.end()), gcKeepCounts.end());
+    if (!gcKeepCounts.empty() && gcKeepCounts.back() > static_cast<size_t>(CmdLine.backupNum))
+    {
+        cerr << "-K cannot exceed the number of backups processed (-n)" << endl;
         return 1;
     }
 
@@ -256,6 +279,12 @@ int main(int argc, char **argv)
 
     tool::traverse_dir(CmdLine.dirName, readfileList, nofilter);
     sort(readfileList.begin(), readfileList.end(), AbsMethod::compareNat);
+    if (!gcKeepCounts.empty() &&
+        (CmdLine.backupNum < 0 || static_cast<size_t>(CmdLine.backupNum) > readfileList.size()))
+    {
+        cerr << "GC liveness requires all requested backups to exist" << endl;
+        return 1;
+    }
 
     boost::thread *thTmp[2] = {nullptr};
     boost::thread::attributes attrs;
@@ -693,6 +722,21 @@ int main(int argc, char **argv)
 
     string fileName = "C" + to_string(CmdLine.chunkingType) + "_M" + to_string(CmdLine.compressionMethod);
     // absMethodObj->dataWrite_->Save_to_File_unique(fileName);
+
+    if (!gcKeepCounts.empty())
+    {
+        if (CmdLine.offlineMethod >= 0 && OfflineAbsMethodObj == nullptr)
+        {
+            cerr << "GC liveness: no offline representation was produced" << endl;
+            return 1;
+        }
+        const auto &recipes = *absMethodObj->dataWrite_;
+        const auto &activeStorage = OfflineAbsMethodObj
+            ? *OfflineAbsMethodObj->offline_dataWrite_ : recipes;
+        if (!recipes.PrintChunkLiveness(activeStorage, readfileList, CmdLine.backupNum,
+                                        gcKeepCounts, cout))
+            return 1;
+    }
 
     if (CmdLine.enableRestore)
     {

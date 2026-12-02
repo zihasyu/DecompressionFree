@@ -120,6 +120,9 @@ public:
 
     bool Recipe_Insert(uint64_t chunkID);
     bool Recipe_Header_Insert(uint64_t chunkID);
+    bool PrintChunkLiveness(const dataWrite &activeStorage,
+                            const vector<string> &backupNames, size_t backupCount,
+                            const vector<size_t> &keepCounts, std::ostream &out) const;
     void restoreFile(string fileName);
     void restoreHeaderFile(string fileName);
     void MTar2Tar(string fileName);
